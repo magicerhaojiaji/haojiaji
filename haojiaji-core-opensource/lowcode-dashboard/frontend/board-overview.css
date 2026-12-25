@@ -1,0 +1,1244 @@
+/* ==========================================================================
+   家庭总账 · 看板「总览首屏与范围隔离」· 总览层版式（唯一产品文件）
+   --------------------------------------------------------------------------
+   作用域：本文件所有规则都以 `#lgBoardOverview.lg-board-overview` 开头。
+   - 只服务看板开篇的总览块（位于 .lg-main 内、.lg-board 之前）；
+   - 绝不命中 `.lg-board .lg-chart` / `.lg-b` / `.lg-sec` 等看板本体的任何节点；
+   - ID 权重用于压过 ledger.js 运行时后注入的旧 `.lg .lg-monthcharts ...`
+     规则（同权重时后注入的 <style> 会赢，所以这里必须带 ID）。
+   - 宿主可保留旧类 `lg-monthcharts`，布局以本文件为准。
+
+   用户协作硬性要求（逐字保留）：
+   「我要求这个工作要尽可能派出多的子代理来加快工作速度。最好是6个以上。并且保持6个以上。这句话写进文档。」
+
+   契约（最终以总工真实 DOM 为准，下列结构/类名均兼容）：
+     <div id="lgBoardOverview" class="lg-board-overview lg-monthcharts"
+          data-ov-kind="year|month|none" data-ov-year data-ov-month
+          data-ov-state="loading|ready|empty|error" data-ov-key data-ov-reason
+          hidden>
+       <div class="lg-ov-head">                    <!-- 可选；标题/徽标直接做宿主子元素也可 -->
+         <span class="lg-ov-kicker">看板总览</span>  <!-- 可选 -->
+         <h4 class="lg-ov-title">…</h4>
+         <span class="lg-ov-badge">全年 / 本月 / 12 月</span>
+       </div>
+       <div class="lg-ov-cards">… chartCard() 的 .lg-chart …</div>
+     </div>
+   状态节点（JS 输出；无节点时 CSS 也有后备）：
+     loading → .lg-ov-skel > .lg-ov-skel-title + .lg-ov-skel-cards > .lg-ov-skel-card(.is-wide)
+               （兼容 .lg-ov-skeleton / .lg-ov-skel-chart / .lg-skel-* 与 .lg-ov-cards:empty 后备）
+     empty   → .lg-ov-empty > .lg-ov-empty-icon + .lg-ov-empty-title + .lg-ov-empty-desc
+               （兼容 .lg-ov-empty-ico / .lg-empty-state）
+     error   → .lg-ov-error > .lg-ov-error-title + .lg-ov-error-desc + button.lg-ov-retry
+               （兼容 .lg-ov-error-copy / .lg-es-title / .lg-es-desc / .lg-es-act / .lg-error-state）
+
+   三条硬约束：
+   1) 默认即终态可见：本文件不写 opacity:0 初始隐藏、不写任何 animation / 流光 /
+      transition 依赖；动效层 board-overview-motion.* 缺失或报错时内容仍立即可见。
+   2) 三种口径：year 实心品牌绿徽标；month 默认浅绿胶囊；「本月」可加 is-current /
+      data-ov-current="1" / data-ov-badge="current"（或宿主带同名属性）升级为稍深的
+      浅绿胶囊 + 小圆点；所选月（N 月）保持浅绿胶囊。none 与 [hidden] 零占位。
+   3) 颜色/圆角/间距/字号优先引用 public/tokens.css 的规范变量；tokens 没有的
+      （淡绿渐变、强调边线等）用项目品牌绿系 rgba 作 fallback。
+   ========================================================================== */
+
+/* ---------- 1. 宿主：开篇「总览」面板（比普通 .lg-sec 更强，不压过 hero/页签） ---------- */
+#lgBoardOverview.lg-board-overview {
+  position: relative;
+  /* 宿主本身就是栅格：总工真实 DOM 没有 .lg-ov-cards 包裹层，.lg-ov-head 与多张
+     .lg-chart / 状态节点都是宿主直属子元素（若将来有 .lg-ov-cards 也照常兼容）。
+     同时显式覆盖旧 .lg-monthcharts 的 display:flex;flex-direction:column;gap。 */
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  column-gap: 10px;
+  row-gap: 12px;
+  isolation: isolate;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  margin: 0 0 16px;
+  padding: 13px 13px 14px;
+  color: var(--fg-1, #1f2329);
+  font-family: inherit;
+  text-align: left;
+  background:
+    radial-gradient(120% 150% at 100% 0%, rgba(47, 158, 122, .11) 0%, rgba(47, 158, 122, 0) 56%),
+    linear-gradient(180deg, var(--surface-wash, #f8faf9) 0%, var(--surface, #ffffff) 72%);
+  border: 1px solid var(--border, #e5e6eb);
+  border-radius: var(--r-xl, 18px);
+  box-shadow: var(--sh-2, 0 1px 2px rgba(31, 35, 41, .05), 0 8px 24px -18px rgba(16, 35, 29, .35));
+  /* 滚动定位：现网 #appShell 在滚动区之上、无 sticky 顶栏；这里留出安全间距供原生锚点/
+     scrollIntoView 使用（ledger.js 的 dock 手算 scrollTop，不认 scroll-margin，也无需依赖）。 */
+  scroll-margin-top: 16px;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* [hidden] 零占位：必须压过 display:flex / 旧 .lg-monthcharts */
+#lgBoardOverview.lg-board-overview[hidden],
+#lgBoardOverview.lg-board-overview[data-ov-kind="none"] {
+  display: none !important;
+}
+
+/* 宿主内占满整行的块：标题行 / 各状态块 / 可选包装 */
+#lgBoardOverview.lg-board-overview > .lg-ov-head,
+#lgBoardOverview.lg-board-overview > .lg-ov-cards,
+#lgBoardOverview.lg-board-overview > .lg-ov-skel,
+#lgBoardOverview.lg-board-overview > .lg-ov-skeleton,
+#lgBoardOverview.lg-board-overview > .lg-ov-empty,
+#lgBoardOverview.lg-board-overview > .lg-ov-error,
+#lgBoardOverview.lg-board-overview > .lg-ov-state,
+#lgBoardOverview.lg-board-overview > .lg-empty-state,
+#lgBoardOverview.lg-board-overview > .lg-error-state,
+#lgBoardOverview.lg-board-overview > .lg-empty-chart,
+#lgBoardOverview.lg-board-overview > .lg-skel-wrap {
+  grid-column: 1 / -1;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 真实 DOM（总工 ledger.js paintOverview）：图卡是宿主直属子元素，没有 .lg-ov-cards。
+   手机/平板单列时满宽；≥1100px 桌面改两列（见第 5 节），.lg-chart-wide 通栏。 */
+#lgBoardOverview.lg-board-overview > .lg-chart {
+  grid-column: 1 / -1;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+/* 无 .lg-ov-head 包裹时的契约兜底：kicker 独占一行，标题/徽标各自成行 */
+#lgBoardOverview.lg-board-overview > .lg-ov-kicker { grid-column: 1 / -1; }
+#lgBoardOverview.lg-board-overview > .lg-ov-title { grid-column: 1 / -1; min-width: 0; }
+#lgBoardOverview.lg-board-overview > .lg-ov-copy { grid-column: 1 / -1; min-width: 0; }
+#lgBoardOverview.lg-board-overview > .lg-ov-badge { justify-self: start; }
+
+/* ---------- 2. 标题行 / kicker / 标题 / 口径徽标 ---------- */
+#lgBoardOverview.lg-board-overview .lg-ov-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  column-gap: 10px;
+  row-gap: 4px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+#lgBoardOverview.lg-board-overview .lg-ov-heading,
+#lgBoardOverview.lg-board-overview .lg-ov-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+
+#lgBoardOverview.lg-board-overview .lg-ov-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0;
+  color: var(--brand-strong, #0b5f49);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.5;
+  letter-spacing: .12em;
+  white-space: nowrap;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-head > .lg-ov-kicker { flex: 1 1 100%; }
+#lgBoardOverview.lg-board-overview .lg-ov-kicker::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: var(--r-pill, 999px);
+  background: var(--brand-accent-2, #2f9e7a);
+  box-shadow: 0 0 0 3px var(--brand-soft, #e7f4ee);
+}
+
+#lgBoardOverview.lg-board-overview .lg-ov-title {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 0;
+  color: var(--fg-1, #1f2329);
+  font-family: inherit;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 1.35;
+  letter-spacing: -.2px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-wrap: balance;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-head > .lg-ov-title { flex: 1 1 auto; }
+#lgBoardOverview.lg-board-overview .lg-ov-head > .lg-ov-badge { flex: 0 0 auto; }
+
+#lgBoardOverview.lg-board-overview .lg-ov-sub,
+#lgBoardOverview.lg-board-overview .lg-ov-subtitle,
+#lgBoardOverview.lg-board-overview .lg-ov-desc {
+  margin: 0;
+  padding: 0;
+  color: var(--fg-2, #646a73);
+  font-size: 13px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* 口径徽标：默认 = 浅绿胶囊（所选月 / 本月的基础档） */
+#lgBoardOverview.lg-board-overview .lg-ov-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  flex: none;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  max-width: 100%;
+  min-height: 22px;
+  margin: 0;
+  padding: 2px 9px;
+  border: 1px solid var(--ok-border, #b9e4d0);
+  border-radius: var(--r-pill, 999px);
+  background: var(--brand-soft, #e7f4ee);
+  color: var(--brand-strong, #0b5f49);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 650;
+  line-height: 1.45;
+  letter-spacing: .02em;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+  vertical-align: middle;
+}
+
+/* 全年：实心品牌绿 + 白字（白字对 --brand 约 6.47:1） */
+#lgBoardOverview.lg-board-overview[data-ov-kind="year"] .lg-ov-badge,
+#lgBoardOverview.lg-board-overview .lg-ov-badge[data-ov-kind="year"] {
+  background: var(--brand, #0f6b52);
+  border-color: var(--brand, #0f6b52);
+  color: var(--on-brand-1, #ffffff);
+  box-shadow: 0 6px 14px -10px rgba(15, 107, 82, .55);
+}
+
+/* 本月（仅当总工/JS 给出以下任一 hook 时升级为「稍深浅绿 + 小圆点」；不给出则仍为浅绿胶囊，
+   由徽标文案「本月」/「N 月」与标题年月承担区分，不会把所选月误标成本月）：
+   - badge 带 .is-current / data-ov-current="1"|"true" / data-ov-badge="current"
+   - 或宿主带 data-ov-current="1"|"true" / data-ov-badge="current"                */
+#lgBoardOverview.lg-board-overview .lg-ov-badge.is-current,
+#lgBoardOverview.lg-board-overview .lg-ov-badge[data-ov-current="1"],
+#lgBoardOverview.lg-board-overview .lg-ov-badge[data-ov-current="true"],
+#lgBoardOverview.lg-board-overview .lg-ov-badge[data-ov-badge="current"],
+#lgBoardOverview.lg-board-overview[data-ov-current="1"] .lg-ov-badge,
+#lgBoardOverview.lg-board-overview[data-ov-current="true"] .lg-ov-badge,
+#lgBoardOverview.lg-board-overview[data-ov-badge="current"] .lg-ov-badge {
+  background: #d7efe5;
+  border-color: #96ceb8;
+  color: #0a4f3e;                 /* 对 #d7efe5 约 7.6:1 */
+  box-shadow: none;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-badge.is-current::before,
+#lgBoardOverview.lg-board-overview .lg-ov-badge[data-ov-current="1"]::before,
+#lgBoardOverview.lg-board-overview .lg-ov-badge[data-ov-current="true"]::before,
+#lgBoardOverview.lg-board-overview .lg-ov-badge[data-ov-badge="current"]::before,
+#lgBoardOverview.lg-board-overview[data-ov-current="1"] .lg-ov-badge::before,
+#lgBoardOverview.lg-board-overview[data-ov-current="true"] .lg-ov-badge::before,
+#lgBoardOverview.lg-board-overview[data-ov-badge="current"] .lg-ov-badge::before {
+  content: "";
+  flex: none;
+  width: 5px;
+  height: 5px;
+  border-radius: var(--r-pill, 999px);
+  background: var(--brand-accent, #0e6b52);
+}
+
+/* 宿主在非 ready 状态下若残留了口径徽标/标题（异常重建），仍保持标题可读即可；
+   各状态块自己的排版见第 4 节。 */
+
+/* ---------- 3. 图卡栅格：手机/平板单列，桌面 ≥1100px 两列，wide 通栏 ---------- */
+#lgBoardOverview.lg-board-overview .lg-ov-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-cards > * { min-width: 0; max-width: 100%; }
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-chart-wide,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-ov-empty,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-ov-error,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-ov-state,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-ov-skel,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-ov-skeleton,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-skel-wrap,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-empty-state,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-error-state,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-empty-chart {
+  grid-column: 1 / -1;
+}
+
+/* 图卡沿用 .lg-chart 的 h4 + .sub + 图；视觉与看板本体同语言（白卡、细边、14 圆角、
+   轻阴影）。此处只在总览作用域内补齐节奏、最小宽度与溢出保护。 */
+#lgBoardOverview.lg-board-overview .lg-chart {
+  position: relative;
+  display: block;
+  box-sizing: border-box;
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+  margin: 0;
+  padding: 12px 12px 10px;
+  color: var(--fg-1, #1f2329);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+  box-shadow: var(--sh-1, 0 1px 2px rgba(31, 35, 41, .04));
+  overflow-wrap: anywhere;
+}
+
+#lgBoardOverview.lg-board-overview .lg-chart h4 {
+  margin: 0 0 2px;
+  padding: 0;
+  color: var(--fg-1, #1f2329);
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 650;
+  line-height: 1.4;
+  letter-spacing: -.1px;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+#lgBoardOverview.lg-board-overview .lg-chart .sub {
+  margin: 0 0 8px;
+  padding: 0;
+  color: var(--fg-2, #646a73);
+  font-size: 12.5px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+/* 图/文字/长数字不撑破卡片 */
+#lgBoardOverview.lg-board-overview .lg-chart svg,
+#lgBoardOverview.lg-board-overview .lg-chart img,
+#lgBoardOverview.lg-board-overview .lg-chart canvas {
+  max-width: 100%;
+}
+#lgBoardOverview.lg-board-overview .lg-chart svg { display: block; }
+#lgBoardOverview.lg-board-overview .lg-chart table { max-width: 100%; }
+
+#lgBoardOverview.lg-board-overview .lg-chart-body,
+#lgBoardOverview.lg-board-overview .lg-canvas,
+#lgBoardOverview.lg-board-overview .lg-donutwrap,
+#lgBoardOverview.lg-board-overview .lg-donut,
+#lgBoardOverview.lg-board-overview .lg-rank,
+#lgBoardOverview.lg-board-overview .lg-rank-row,
+#lgBoardOverview.lg-board-overview .lg-bar-row,
+#lgBoardOverview.lg-board-overview .lg-hbar-row,
+#lgBoardOverview.lg-board-overview .lg-legend,
+#lgBoardOverview.lg-board-overview .lg-slegend,
+#lgBoardOverview.lg-board-overview .lg-donut-legend {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* 环形图限宽：桌面两列卡内不再把 360×238 的环拉满整张卡；手机端仍随卡宽自适应 */
+#lgBoardOverview.lg-board-overview .lg-chart .lg-donut {
+  width: 100%;
+  max-width: 320px;
+  margin-left: auto;
+  margin-right: auto;
+}
+
+/* 排行/条形图：金额列可收缩、超长省略，不把卡片顶宽 */
+#lgBoardOverview.lg-board-overview .lg-chart .lg-rank-name,
+#lgBoardOverview.lg-board-overview .lg-chart .lg-hbar-name,
+#lgBoardOverview.lg-board-overview .lg-chart .lg-bar-row .bn { min-width: 0; }
+#lgBoardOverview.lg-board-overview .lg-chart .lg-rank-val,
+#lgBoardOverview.lg-board-overview .lg-chart .lg-hbar-val,
+#lgBoardOverview.lg-board-overview .lg-chart .lg-bar-row .bv {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
+}
+#lgBoardOverview.lg-board-overview .lg-chart .lg-bar-row { column-gap: 6px; }
+#lgBoardOverview.lg-board-overview .lg-chart .lg-tip {
+  margin-top: 6px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+#lgBoardOverview.lg-board-overview .lg-chart .lg-legend,
+#lgBoardOverview.lg-board-overview .lg-chart .lg-slegend { flex-wrap: wrap; }
+#lgBoardOverview.lg-board-overview .lg-chart .lg-legend .lg-ln { max-width: 100%; }
+
+/* ---------- 3.1 总览内既有图表文字的可读性增益（只读样式覆盖，不改看板本体） ----------
+   ledger.js 的 SVG 轴标/环图副标/图例百分比沿用较浅的灰（#93a09a #8f959e #9aaba3），
+   在白卡上只有 2.4–3.0:1。这里只在 #lgBoardOverview 作用域内把它们提到 --fg-3-aa
+   ≈5.2:1；SVG 的 fill 以表现属性写入，CSS 的 fill 声明可覆盖之。绘图色板/PALETTE 不动。 */
+#lgBoardOverview.lg-board-overview .lg-chart svg text[fill="#93a09a"],
+#lgBoardOverview.lg-board-overview .lg-chart svg text[fill="#8f959e"] {
+  fill: var(--fg-3-aa, #666d76);
+}
+#lgBoardOverview.lg-board-overview .lg-chart .lg-legend .lg-lp { color: var(--fg-3-aa, #666d76); }
+/* 环图选中其它时：置灰标签（原 opacity .38 → 1.45–1.83:1）改为轻降不透明 + 深一档副标色 */
+#lgBoardOverview.lg-board-overview .lg-chart svg text.lg-pie-label-muted { opacity: .88; }
+#lgBoardOverview.lg-board-overview .lg-chart svg text.lg-pie-label-sub.lg-pie-label-muted { fill: #4e5969; }
+/* 排行 4–8 名：名次数字（原 #8f959e on #f3f4f6 2.74:1）与头像字（原 #3370ff on #eaf1ff 3.78:1）加深 */
+#lgBoardOverview.lg-board-overview .lg-chart .lg-rank-row:nth-child(n+4) .lg-rank-medal { color: var(--fg-3-aa, #666d76); }
+#lgBoardOverview.lg-board-overview .lg-chart .lg-rank-row:nth-child(n+4) .lg-rank-avatar { color: #1d4ed8 !important; }
+
+/* ---------- 4. 状态：loading / empty / error ---------- */
+
+/* 4.1 loading：按卡片特征定制流光骨架（标题条/副标题条/图表柱状轮廓均带柔和斜向闪光） */
+@keyframes lgOvShimmer {
+  0% { background-position: 110% 0, 0 0; }
+  100% { background-position: -110% 0, 0 0; }
+}
+@keyframes lgOvFallbackPulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: .62; }
+}
+#lgBoardOverview.lg-board-overview[data-ov-state="loading"] { min-height: 240px; }
+
+#lgBoardOverview.lg-board-overview .lg-ov-skel,
+#lgBoardOverview.lg-board-overview .lg-ov-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+/* 总工 16:58:34 起真实 loading：`.lg-ov-skel[aria-busy] > .lg-ov-skel-row×3`（行内 style 宽度）。
+   把纯行容器白卡化（与 .lg-skel-wrap 同一套视觉）：第 1 行=标题条、第 2 行=副标题条、
+   第 3 行=图表区占位块；min-height 按首张 wide 卡真实高度估算，加载→真图卡不跳版。
+   契约版 `.lg-ov-skel > .lg-ov-skel-title + .lg-ov-skel-cards` 不含 .lg-ov-skel-row，
+   不命中下面的 :has() 白卡规则，仍走卡片网格骨架。 */
+#lgBoardOverview.lg-board-overview .lg-ov-skel:has(> .lg-ov-skel-row) {
+  box-sizing: border-box;
+  gap: 10px;
+  min-height: calc((100vw - 86px) * .4375 + 100px);
+  padding: 14px 16px 16px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+  box-shadow: var(--sh-1, 0 1px 2px rgba(31, 35, 41, .04));
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel > .lg-ov-skel-row {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 34px;
+  margin: 0;
+  border-radius: 8px;
+  background: linear-gradient(100deg, #eaf0ec 25%, #f6faf8 45%, #ffffff 50%, #f6faf8 55%, #eaf0ec 75%);
+  background-size: 220% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel > .lg-ov-skel-row:nth-child(1) {
+  flex: none;
+  height: 15px;
+  width: 42% !important;
+  max-width: 200px;
+  border-radius: 7px;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel > .lg-ov-skel-row:nth-child(2) {
+  flex: none;
+  height: 12px;
+  width: 64% !important;
+  max-width: 320px;
+  border-radius: 6px;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel > .lg-ov-skel-row:nth-child(3) {
+  flex: 1 1 auto;
+  height: auto;
+  width: 100% !important;
+  min-height: 128px;
+  border-radius: var(--r-md, 12px);
+  background-image:
+    linear-gradient(100deg, rgba(234, 240, 236, .72) 25%, rgba(255, 255, 255, .94) 50%, rgba(234, 240, 236, .72) 75%),
+    repeating-linear-gradient(90deg, rgba(15, 107, 82, .05) 0 18px, transparent 18px 34px);
+  background-size: 220% 100%, 100% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel-title,
+#lgBoardOverview.lg-board-overview .lg-ov-skeleton-title {
+  display: block;
+  flex: none;
+  width: 52%;
+  max-width: 240px;
+  height: 16px;
+  margin: 0;
+  border-radius: 7px;
+  background: linear-gradient(100deg, #e5ebe8 25%, #f5f8f6 45%, #ffffff 50%, #f5f8f6 55%, #e5ebe8 75%);
+  background-size: 220% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel-cards,
+#lgBoardOverview.lg-board-overview .lg-ov-skeleton-cards {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card,
+#lgBoardOverview.lg-board-overview .lg-ov-skeleton-card,
+#lgBoardOverview.lg-board-overview .lg-ov-skel-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 196px;
+  margin: 0;
+  padding: 14px 16px 16px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+  box-shadow: var(--sh-1, 0 1px 2px rgba(31, 35, 41, .04));
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card.is-wide,
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card.lg-chart-wide,
+#lgBoardOverview.lg-board-overview .lg-ov-skeleton-card.is-wide,
+#lgBoardOverview.lg-board-overview .lg-ov-skel-wide {
+  grid-column: 1 / -1;
+  min-height: 232px;
+}
+
+#lgBoardOverview.lg-board-overview .lg-ov-skel-line,
+#lgBoardOverview.lg-board-overview .lg-ov-skeleton-line {
+  display: block;
+  flex: none;
+  width: 100%;
+  height: 12px;
+  margin: 0;
+  border-radius: 6px;
+  background: linear-gradient(100deg, #eaf0ec 25%, #f6faf8 45%, #ffffff 50%, #f6faf8 55%, #eaf0ec 75%);
+  background-size: 220% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+/* 骨架卡内默认三行：标题条 / 副标题条 / 图表块（若 JS 已自带类或宽度，则不被这些覆盖） */
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card > .lg-ov-skel-line:nth-child(1),
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card > .lg-ov-skeleton-line:nth-child(1) {
+  width: 42%;
+  max-width: 200px;
+  height: 15px;
+  border-radius: 7px;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card > .lg-ov-skel-line:nth-child(2),
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card > .lg-ov-skeleton-line:nth-child(2) {
+  width: 66%;
+  max-width: 320px;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card > .lg-ov-skel-line:nth-child(3),
+#lgBoardOverview.lg-board-overview .lg-ov-skel-card > .lg-ov-skeleton-line:nth-child(3) {
+  flex: 1 1 auto;
+  width: 100%;
+  height: auto;
+  min-height: 122px;
+  margin-top: 4px;
+  border-radius: var(--r-md, 12px);
+  background-image:
+    linear-gradient(100deg, rgba(234, 240, 236, .72) 25%, rgba(255, 255, 255, .94) 50%, rgba(234, 240, 236, .72) 75%),
+    repeating-linear-gradient(90deg, rgba(15, 107, 82, .05) 0 18px, transparent 18px 34px);
+  background-size: 220% 100%, 100% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-skel-chart,
+#lgBoardOverview.lg-board-overview .lg-ov-skel-block,
+#lgBoardOverview.lg-board-overview .lg-ov-skeleton-chart {
+  display: block;
+  flex: 1 1 auto;
+  width: 100%;
+  min-width: 0;
+  min-height: 122px;
+  margin: 4px 0 0;
+  border-radius: var(--r-md, 12px);
+  background-image:
+    linear-gradient(100deg, rgba(234, 240, 236, .72) 25%, rgba(255, 255, 255, .94) 50%, rgba(234, 240, 236, .72) 75%),
+    repeating-linear-gradient(90deg, rgba(15, 107, 82, .05) 0 18px, transparent 18px 34px);
+  background-size: 220% 100%, 100% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+
+/* 兼容总工真实 loading：head + `.lg-skel-wrap[aria-busy] > .lg-skel-row×3`（行内 style 宽度）。
+   总览内把这块白卡化：第一行=标题条、第二行=副标题条、第三行=图表区占位块；
+   min-height 按真实首卡（月度收支趋势 wide 卡）的高度估算，数据回来换真图卡时不跳版。
+   也兼容 .lg-skel-title/.lg-skel-line/.lg-skel-chart/.lg-bsk-* 旧骨架原语。 */
+#lgBoardOverview.lg-board-overview .lg-skel-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: calc((100vw - 86px) * .4375 + 100px);
+  margin: 0;
+  padding: 14px 16px 16px;
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+  box-shadow: var(--sh-1, 0 1px 2px rgba(31, 35, 41, .04));
+}
+#lgBoardOverview.lg-board-overview .lg-skel-row,
+#lgBoardOverview.lg-board-overview .lg-skel-title,
+#lgBoardOverview.lg-board-overview .lg-skel-line,
+#lgBoardOverview.lg-board-overview .lg-skel-chart,
+#lgBoardOverview.lg-board-overview .lg-skel-card,
+#lgBoardOverview.lg-board-overview .lg-skel-chip {
+  background: linear-gradient(100deg, #eaf0ec 25%, #f6faf8 45%, #ffffff 50%, #f6faf8 55%, #eaf0ec 75%);
+  background-size: 220% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+#lgBoardOverview.lg-board-overview .lg-skel-row { display: block; flex: none; height: 34px; border-radius: 8px; }
+/* 总工 loading 的三行骨架：覆盖行内 width，按标题条 / 副标题条 / 图表块三档排布 */
+#lgBoardOverview.lg-board-overview .lg-skel-wrap > .lg-skel-row:nth-child(1) {
+  flex: none;
+  height: 15px;
+  width: 42% !important;
+  max-width: 200px;
+  border-radius: 7px;
+}
+#lgBoardOverview.lg-board-overview .lg-skel-wrap > .lg-skel-row:nth-child(2) {
+  flex: none;
+  height: 12px;
+  width: 64% !important;
+  max-width: 320px;
+  border-radius: 6px;
+}
+#lgBoardOverview.lg-board-overview .lg-skel-wrap > .lg-skel-row:nth-child(3) {
+  flex: 1 1 auto;
+  height: auto;
+  width: 100% !important;
+  min-height: 128px;
+  border-radius: var(--r-md, 12px);
+}
+#lgBoardOverview.lg-board-overview .lg-skel-title { display: block; width: 42%; height: 15px; border-radius: 7px; }
+#lgBoardOverview.lg-board-overview .lg-skel-line { display: block; width: 100%; height: 12px; border-radius: 6px; }
+#lgBoardOverview.lg-board-overview .lg-skel-chart { display: block; width: 100%; height: 132px; border-radius: var(--r-md, 12px); }
+#lgBoardOverview.lg-board-overview .lg-skel-card { display: block; width: 100%; height: 112px; border: 1px solid var(--border, #e5e6eb); border-radius: var(--r-lg, 14px); background: var(--surface, #ffffff); }
+#lgBoardOverview.lg-board-overview .lg-bsk-chart { background: var(--surface, #ffffff); border: 1px solid var(--border, #e5e6eb); border-radius: var(--r-lg, 14px); }
+#lgBoardOverview.lg-board-overview .lg-bsk .lg-skel-title,
+#lgBoardOverview.lg-board-overview .lg-bsk .lg-skel-line,
+#lgBoardOverview.lg-board-overview .lg-bsk .lg-skel-chart,
+#lgBoardOverview.lg-board-overview .lg-bsk .lg-skel-chip {
+  background: linear-gradient(100deg, #eaf0ec 25%, #f6faf8 45%, #ffffff 50%, #f6faf8 55%, #eaf0ec 75%);
+  background-size: 220% 100%;
+  animation: lgOvShimmer 1.45s ease-in-out infinite;
+}
+
+/* 纯 CSS 后备骨架：加载态下若 JS 只给出空的 .lg-ov-cards（未渲染骨架节点），
+   仍有一张通栏图卡 + 一张普通卡的稳定占位，不出现空白/闪白。 */
+#lgBoardOverview.lg-board-overview[data-ov-state="loading"] .lg-ov-cards:empty::before,
+#lgBoardOverview.lg-board-overview[data-ov-state="loading"] .lg-ov-cards:empty::after {
+  content: "";
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+  box-shadow: var(--sh-1, 0 1px 2px rgba(31, 35, 41, .04));
+  background-color: var(--surface, #ffffff);
+  background-repeat: no-repeat;
+  background-image:
+    linear-gradient(var(--surface-soft, #f5f6f7), var(--surface-soft, #f5f6f7)),
+    linear-gradient(var(--surface-soft, #f5f6f7), var(--surface-soft, #f5f6f7)),
+    linear-gradient(var(--surface-soft, #f5f6f7), var(--surface-soft, #f5f6f7));
+  background-position: 16px 16px, 16px 40px, 16px 66px;
+  background-size: 38% 15px, 56% 12px, calc(100% - 32px) calc(100% - 84px);
+  animation: lgOvFallbackPulse 1.45s ease-in-out infinite;
+}
+#lgBoardOverview.lg-board-overview[data-ov-state="loading"] .lg-ov-cards:empty::before {
+  grid-column: 1 / -1;
+  height: 232px;
+}
+#lgBoardOverview.lg-board-overview[data-ov-state="loading"] .lg-ov-cards:empty::after {
+  min-height: 196px;
+}
+
+/* 4.2 真实 DOM 的空/错态：总工当前输出 `head + div.lg-ov-state[.is-error]`（纯文本，无子元素，
+   无重试按钮）。这里把它做成居中、带中性小图标的空态卡；硬错误 `.is-error` 用危险语义浅红；
+   软提示（host data-ov-state="error" 但无 .is-error，如 days_missing）用警告琥珀色。
+   若总工后续改成 .lg-ov-empty / .lg-ov-error + button，下面两套样式均已就绪。 */
+#lgBoardOverview.lg-board-overview .lg-ov-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 184px;
+  margin: 0;
+  padding: 22px 16px 24px;
+  text-align: center;
+  color: var(--fg-2, #646a73);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.65;
+  background: var(--surface, #ffffff);
+  border: 1px dashed var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+  overflow-wrap: anywhere;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-state.is-error {
+  color: var(--danger, #b03a2e);
+  background: var(--danger-soft, #fff6f4);
+  border: 1px solid var(--danger-border, #efc9c3);
+}
+/* 软提示（data-ov-state=error 但没有 .is-error）：警告色但沿用中性图标，不渲染成硬故障 */
+#lgBoardOverview.lg-board-overview[data-ov-state="error"] > .lg-ov-state:not(.is-error) {
+  color: var(--warn-text, #8a5200);
+  background: var(--warn-soft, #fff4e2);
+  border: 1px solid var(--warn-border, #f2dca8);
+}
+
+/* 4.3 empty（契约 DOM）：明确空态（中性图标 + 文案；不显示任何假图） */
+#lgBoardOverview.lg-board-overview .lg-ov-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  min-height: 184px;
+  margin: 0;
+  padding: 22px 14px 24px;
+  text-align: center;
+  color: var(--fg-2, #646a73);
+  background: var(--surface, #ffffff);
+  border: 1px dashed var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+}
+/* 中性图标（柱状小图）：用于 .lg-ov-empty 与真实 DOM 的 .lg-ov-state；若 JS 自带
+   .lg-ov-empty-icon / svg / img 则 .lg-ov-empty 的后备图标不显示 */
+#lgBoardOverview.lg-board-overview .lg-ov-empty::before,
+#lgBoardOverview.lg-board-overview .lg-ov-state::before {
+  content: "";
+  flex: none;
+  display: block;
+  width: 44px;
+  height: 44px;
+  margin: 0 0 6px;
+  border-radius: var(--r-md, 12px);
+  background-color: var(--surface-soft, #f5f6f7);
+  background-image:
+    linear-gradient(var(--fg-2, #646a73), var(--fg-2, #646a73)),
+    linear-gradient(var(--fg-2, #646a73), var(--fg-2, #646a73)),
+    linear-gradient(var(--fg-2, #646a73), var(--fg-2, #646a73));
+  background-repeat: no-repeat;
+  background-position: 12px 24px, 20px 18px, 28px 12px;
+  background-size: 4px 9px, 4px 15px, 4px 21px;
+  opacity: 1;               /* 柱色 --fg-2 对图标底 #f5f6f7 ≈ 5.0:1（原 opacity .72 合成仅 2.82:1） */
+}
+/* 硬错误/软提示的图标改为圆圈叹号（颜色随文字 currentColor） */
+#lgBoardOverview.lg-board-overview .lg-ov-state.is-error::before,
+#lgBoardOverview.lg-board-overview[data-ov-state="error"] > .lg-ov-state:not(.is-error)::before {
+  content: "!";
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  margin: 0;
+  border-radius: var(--r-pill, 999px);
+  border: 1.5px solid currentColor;
+  background: var(--surface, #ffffff);
+  color: inherit;
+  background-image: none;
+  opacity: 1;
+  font-family: inherit;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-empty:has(.lg-ov-empty-icon, .lg-ov-empty-ico, svg, img)::before {
+  display: none;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-empty-icon,
+#lgBoardOverview.lg-board-overview .lg-ov-empty-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  margin: 0 0 6px;
+  border-radius: var(--r-md, 12px);
+  background: var(--surface-soft, #f5f6f7);
+  color: var(--fg-2, #646a73);
+  font-size: 20px;
+  line-height: 1;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-empty-icon svg,
+#lgBoardOverview.lg-board-overview .lg-ov-empty-ico svg { display: block; width: 22px; height: 22px; }
+#lgBoardOverview.lg-board-overview .lg-ov-empty-title {
+  margin: 0;
+  padding: 0;
+  color: var(--fg-1, #1f2329);
+  font-family: inherit;
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-empty-desc {
+  margin: 0;
+  padding: 0;
+  max-width: 46ch;
+  color: var(--fg-2, #646a73);
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* 兼容现有 .lg-empty-state（总工若复用旧空态结构） */
+#lgBoardOverview.lg-board-overview .lg-empty-state {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 22px 16px;
+  background: var(--surface, #ffffff);
+  border: 1px dashed var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+  box-shadow: none;
+}
+#lgBoardOverview.lg-board-overview .lg-empty-state .lg-es-title {
+  color: var(--fg-1, #1f2329);
+  font-size: 15px;
+  line-height: 1.5;
+}
+#lgBoardOverview.lg-board-overview .lg-empty-state .lg-es-desc {
+  color: var(--fg-2, #646a73);
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
+/* 4.4 error（契约 DOM）：简短错误容器 + 重试按钮（重试入口由 JS 渲染；这里只给样式） */
+#lgBoardOverview.lg-board-overview .lg-ov-error {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 14px;
+  row-gap: 2px;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  text-align: left;
+  color: var(--danger, #b03a2e);
+  background: var(--danger-soft, #fff6f4);
+  border: 1px solid var(--danger-border, #efc9c3);
+  border-radius: var(--r-lg, 14px);
+}
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-copy {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-title,
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-es-title { grid-column: 1; grid-row: 1; }
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-desc,
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-es-desc { grid-column: 1; grid-row: 2; }
+
+#lgBoardOverview.lg-board-overview .lg-ov-error-title,
+#lgBoardOverview.lg-board-overview .lg-ov-error .lg-es-title {
+  margin: 0;
+  padding: 0;
+  color: var(--danger, #b03a2e);
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 650;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-error-desc,
+#lgBoardOverview.lg-board-overview .lg-ov-error .lg-es-desc {
+  margin: 0;
+  padding: 0;
+  color: var(--fg-2, #646a73);
+  font-family: inherit;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+/* 重试 / 行动按钮：统一到项目主按钮语言（--brand 实底白字约 6.47:1，热区 ≥44px） */
+#lgBoardOverview.lg-board-overview .lg-ov-retry,
+#lgBoardOverview.lg-board-overview .lg-es-act {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  box-sizing: border-box;
+  min-height: var(--tap-min, 44px);
+  margin: 0;
+  padding: 0 16px;
+  border: 1px solid var(--brand, #0f6b52);
+  border-radius: var(--r-sm, 9px);
+  background: var(--brand, #0f6b52);
+  color: var(--on-brand-1, #ffffff);
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-appearance: none;
+  appearance: none;
+  transition: background var(--dur-fast, 140ms) var(--ease-standard),
+    border-color var(--dur-fast, 140ms) var(--ease-standard),
+    transform var(--dur-fast, 140ms) var(--ease-standard);
+}
+#lgBoardOverview.lg-board-overview .lg-ov-retry:hover,
+#lgBoardOverview.lg-board-overview .lg-es-act:hover {
+  background: var(--brand-strong, #0b5f49);
+  border-color: var(--brand-strong, #0b5f49);
+}
+#lgBoardOverview.lg-board-overview .lg-ov-retry:active,
+#lgBoardOverview.lg-board-overview .lg-es-act:active { transform: scale(.985); }
+#lgBoardOverview.lg-board-overview .lg-ov-retry:focus-visible,
+#lgBoardOverview.lg-board-overview .lg-es-act:focus-visible {
+  /* 实色焦点环：--brand 对硬错底 #fff6f4 ≈ 6.1:1、对软提示底 #fff4e2 ≈ 5.8:1、对白 ≈ 6.47:1，
+     远高于 WCAG 非文本 3:1；不再用半透明 --ring-focus（在浅红/浅琥珀底上合成仅 1.53:1）。 */
+  outline: 2px solid var(--brand, #0f6b52);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-retry[disabled],
+#lgBoardOverview.lg-board-overview .lg-es-act[disabled] { opacity: .6; cursor: default; }
+
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-retry,
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-es-act,
+#lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-actions {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  justify-self: end;
+  align-self: center;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-error-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+/* 兼容现有 .lg-error-state（若总工复用旧错态结构） */
+#lgBoardOverview.lg-board-overview .lg-error-state {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 12px 14px;
+  background: var(--danger-soft, #fff6f4);
+  border: 1px solid var(--danger-border, #efc9c3);
+  border-radius: var(--r-lg, 14px);
+  box-shadow: none;
+}
+#lgBoardOverview.lg-board-overview .lg-error-state .lg-es-desc { overflow-wrap: anywhere; }
+
+/* 仅剩一句文案的旧式错态（.lg-empty-chart 直接作为总览状态节点时） */
+#lgBoardOverview.lg-board-overview > .lg-empty-chart,
+#lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-empty-chart {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: 20px 14px;
+  color: var(--fg-2, #646a73);
+  font-size: 13px;
+  line-height: 1.6;
+  text-align: center;
+  background: var(--surface, #ffffff);
+  border: 1px dashed var(--border, #e5e6eb);
+  border-radius: var(--r-lg, 14px);
+}
+
+/* 非 ready 状态不展示残留的图卡（由 JS 清空为主，这里兜底避免空态/错态下出现旧图） */
+#lgBoardOverview.lg-board-overview .lg-ov-value {
+  position: relative;
+  box-sizing: border-box;
+  height: 224px;
+  min-width: 0;
+  overflow: auto;
+}
+#lgBoardOverview.lg-board-overview .lg-chart-wide .lg-ov-value { height: clamp(174px, 31vw, 300px); }
+#lgBoardOverview.lg-board-overview .lg-ov-value > svg { width: 100%; height: calc(100% - 28px); }
+#lgBoardOverview.lg-board-overview [data-ov-card="pool"] .lg-ov-value > svg { height: 100%; }
+#lgBoardOverview.lg-board-overview .lg-ov-value::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: var(--r-sm, 8px);
+  background: var(--surface-soft, #f5f6f7);
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity .28s ease-out;
+}
+#lgBoardOverview.lg-board-overview .lg-ov-value[data-state="loading"]::before { opacity: 1; }
+#lgBoardOverview.lg-board-overview .lg-ov-value:not([data-state="loading"]) > * { animation: lg-ov-fill .32s ease-out both; }
+#lgBoardOverview.lg-board-overview .lg-ov-value .lg-empty-chart { display: grid; min-height: 100%; place-content: center; gap: 8px; }
+@keyframes lg-ov-fill { from { opacity: 0; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  #lgBoardOverview.lg-board-overview .lg-ov-value::before { transition: none; }
+  #lgBoardOverview.lg-board-overview .lg-ov-value:not([data-state="loading"]) > * { animation: none; }
+}
+
+/* ---------- 5. 响应式 ---------- */
+
+/* 平板 641–1099：单列图卡（main 实宽 640–832）、面板内边距略舒展 */
+@media (min-width: 641px) {
+  #lgBoardOverview.lg-board-overview {
+    row-gap: 14px;
+    margin-bottom: 18px;
+    padding: 16px 18px 18px;
+  }
+  #lgBoardOverview.lg-board-overview .lg-ov-title { font-size: 19px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-badge { min-height: 24px; padding: 3px 10px; font-size: 12.5px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-cards,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-cards,
+  #lgBoardOverview.lg-board-overview .lg-ov-skeleton-cards { gap: 14px; }
+  #lgBoardOverview.lg-board-overview .lg-chart { padding: 14px 16px 12px; }
+  #lgBoardOverview.lg-board-overview .lg-chart h4 { font-size: 15px; }
+  #lgBoardOverview.lg-board-overview .lg-chart .sub { font-size: 13px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-empty { min-height: 208px; padding: 26px 18px 28px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-state { min-height: 208px; padding: 26px 18px 28px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-error { padding: 14px 16px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-title { height: 18px; max-width: 280px; }
+}
+
+/* 真实 loading 骨架卡的高度估算（与真实首卡 wide 一致，避免加载→真图卡的明显跳动）：
+   641–960 单列且无侧栏，main 宽 = 100vw - 128px；961–1099 有 204px 侧栏 + 20px gap。 */
+@media (min-width: 641px) and (max-width: 960px) {
+  #lgBoardOverview.lg-board-overview .lg-skel-wrap,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel:has(> .lg-ov-skel-row) {
+    min-height: calc((100vw - 200px) * .4375 + 102px);
+  }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card.is-wide,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card.lg-chart-wide,
+  #lgBoardOverview.lg-board-overview .lg-ov-skeleton-card.is-wide {
+    min-height: calc((100vw - 200px) * .4375 + 104px);
+  }
+}
+@media (min-width: 961px) and (max-width: 1099px) {
+  #lgBoardOverview.lg-board-overview .lg-skel-wrap,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel:has(> .lg-ov-skel-row) {
+    min-height: calc((100vw - 428px) * .4375 + 102px);
+  }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card.is-wide,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card.lg-chart-wide,
+  #lgBoardOverview.lg-board-overview .lg-ov-skeleton-card.is-wide {
+    min-height: calc((100vw - 428px) * .4375 + 104px);
+  }
+}
+
+/* 桌面 1280/1440（main 实宽 928）：两列图卡 + wide 通栏；面板 18/20 内边距 */
+@media (min-width: 1100px) {
+  #lgBoardOverview.lg-board-overview {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: dense;
+    column-gap: 14px;
+    row-gap: 14px;
+    margin-bottom: 20px;
+    padding: 18px 20px 20px;
+  }
+  /* 真实平铺 DOM（无 .lg-ov-cards）：宿主直属 .lg-chart 两列 / wide 通栏；
+     状态块、标题行继续占满整行。 */
+  #lgBoardOverview.lg-board-overview > .lg-chart { grid-column: auto; }
+  #lgBoardOverview.lg-board-overview > .lg-chart.lg-chart-wide { grid-column: 1 / -1; }
+  #lgBoardOverview.lg-board-overview > .lg-ov-head,
+  #lgBoardOverview.lg-board-overview > .lg-ov-state,
+  #lgBoardOverview.lg-board-overview > .lg-ov-empty,
+  #lgBoardOverview.lg-board-overview > .lg-ov-error,
+  #lgBoardOverview.lg-board-overview > .lg-ov-skel,
+  #lgBoardOverview.lg-board-overview > .lg-ov-skeleton,
+  #lgBoardOverview.lg-board-overview > .lg-skel-wrap,
+  #lgBoardOverview.lg-board-overview > .lg-ov-cards,
+  #lgBoardOverview.lg-board-overview > .lg-empty-state,
+  #lgBoardOverview.lg-board-overview > .lg-error-state { grid-column: 1 / -1; }
+  /* 月度总览 / 无资金池的年度总览：head 占第 1 个子元素，共 4 张图卡（末张是第 5 个孩子），
+     让末张「花在哪（前六）」通栏，避免单张半列吊尾。年度含资金池时共 6 张卡（7 个孩子），
+     由 grid-auto-flow:dense 把「备用金未核销」回填到「花在哪」旁边，不留空洞。 */
+  #lgBoardOverview.lg-board-overview > .lg-ov-head ~ .lg-chart:last-child:nth-child(5) { grid-column: 1 / -1; }
+  /* 无 .lg-ov-head 包裹时的兜底：标题在列 1，徽标在列 2 */
+  #lgBoardOverview.lg-board-overview > .lg-ov-title { grid-column: 1; }
+  #lgBoardOverview.lg-board-overview > .lg-ov-badge { grid-column: 2; justify-self: end; align-self: center; }
+  #lgBoardOverview.lg-board-overview .lg-ov-title { font-size: 20px; letter-spacing: -.25px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-kicker { font-size: 12px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: dense;
+    gap: 14px;
+  }
+  /* 真实 ready DOM（16:58:34 起）：.lg-ov-cards 包裹 4~6 张 .lg-chart。
+     - 6 张（年度含资金池）：trend wide → donut+who → where+advance(dense 回填) → pool wide；
+     - 4 张（月度/无资金池）：trend wide → donut+who → 「花在哪」（第 4 个孩子、末张）通栏，
+       避免单张半列吊尾。                                        */
+  #lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-chart:last-child:nth-child(4) { grid-column: 1 / -1; }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-cards,
+  #lgBoardOverview.lg-board-overview .lg-ov-skeleton-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  #lgBoardOverview.lg-board-overview .lg-skel-wrap,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel:has(> .lg-ov-skel-row) { min-height: calc(clamp(200px, 21vw, 280px) + 104px); }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card.is-wide,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card.lg-chart-wide,
+  #lgBoardOverview.lg-board-overview .lg-ov-skeleton-card.is-wide { min-height: calc(clamp(200px, 21vw, 280px) + 106px); }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card { min-height: 232px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-title { height: 20px; max-width: 300px; }
+  #lgBoardOverview.lg-board-overview .lg-chart { padding: 14px 16px 12px; }
+  #lgBoardOverview.lg-board-overview .lg-chart h4 { font-size: 15px; }
+  #lgBoardOverview.lg-board-overview .lg-chart .sub { font-size: 13px; }
+  #lgBoardOverview.lg-board-overview[data-ov-state="loading"] { min-height: 340px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-state { min-height: 208px; }
+
+  /* 桌面 wide 图卡若直接挂默认 viewBox 320×140 的 <svg>，width:100%;height:auto 会被放大到
+     ~390px 高。这里给一个温和高度上限：SVG 默认 preserveAspectRatio=xMidYMid meet 会等比
+     居中留白而不是拉伸变形；若总工已按实际宽度传 opts.width/height 或改用 .lg-canvas
+     （子 svg 绝对定位），则本规则不命中/不生效。真实 DOM 的 wide 卡是宿主直属子元素，
+     契约 DOM 则在 .lg-ov-cards 内，两处都覆盖。 */
+  #lgBoardOverview.lg-board-overview .lg-ov-cards > .lg-chart.lg-chart-wide > svg,
+  #lgBoardOverview.lg-board-overview > .lg-chart.lg-chart-wide > svg {
+    height: clamp(200px, 21vw, 280px);
+  }
+}
+
+/* 手机 ≤640：底部 dock 仅此断点显示（fixed，高约 56px，占底部 ~66px + safe-area）。
+   dock 是浮层不占文档流；页面级 .board-inner padding-bottom:120px / body.board-mode main
+   padding-bottom:96px 已给尾部留白，总览在首屏顶部无需额外让位。这里给 scroll-margin-bottom
+   作原生锚点语义兜底，并保持 390×844 首屏可见「总览标题 + 第一张图卡开头」。 */
+@media (max-width: 640px) {
+  #lgBoardOverview.lg-board-overview {
+    row-gap: 11px;
+    margin-bottom: 14px;
+    padding: 13px 13px 14px;
+    border-radius: var(--r-xl, 18px);
+    scroll-margin-bottom: calc(84px + env(safe-area-inset-bottom, 0px));
+  }
+  #lgBoardOverview.lg-board-overview .lg-ov-title { font-size: 18px; line-height: 1.34; }
+  #lgBoardOverview.lg-board-overview .lg-ov-cards,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-cards { gap: 12px; }
+  #lgBoardOverview.lg-board-overview[data-ov-state="loading"] { min-height: 240px; }
+}
+
+/* 窄屏 320/360：收紧面板内边距与标题，保证「2026 年 12 月 · 趋势与构成」+ 徽标同排可读 */
+@media (max-width: 380px) {
+  #lgBoardOverview.lg-board-overview { padding: 12px 12px 13px; row-gap: 10px; column-gap: 8px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-title { font-size: 17px; letter-spacing: -.3px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-kicker { font-size: 11.5px; letter-spacing: .1em; gap: 6px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-badge { min-height: 22px; padding: 2px 8px; font-size: 11.5px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-cards { gap: 11px; }
+  #lgBoardOverview.lg-board-overview .lg-chart { padding: 11px 11px 9px; border-radius: var(--r-md, 12px); }
+  #lgBoardOverview.lg-board-overview .lg-chart h4 { font-size: 14px; }
+  #lgBoardOverview.lg-board-overview .lg-chart .sub { font-size: 12px; margin-bottom: 6px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-empty { min-height: 168px; padding: 20px 12px 22px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-error { column-gap: 10px; padding: 11px 12px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-retry,
+  #lgBoardOverview.lg-board-overview .lg-es-act { padding: 0 13px; font-size: 13px; }
+}
+
+/* 窄手机（320）按两行排布错误态按钮，避免标题与按钮互相挤压 */
+@media (max-width: 420px) {
+  #lgBoardOverview.lg-board-overview .lg-ov-error { grid-template-columns: minmax(0, 1fr); row-gap: 3px; }
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-title,
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-es-title { grid-column: 1; grid-row: auto; }
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-desc,
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-es-desc { grid-column: 1; grid-row: auto; }
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-copy { grid-column: 1; grid-row: auto; }
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-retry,
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-es-act,
+  #lgBoardOverview.lg-board-overview .lg-ov-error > .lg-ov-error-actions {
+    grid-column: 1;
+    grid-row: auto;
+    justify-self: start;
+    margin-top: 6px;
+  }
+}
+
+/* ---------- 6. 降级：减少动态效果 / 高对比强制色 ---------- */
+/* 本文件本身不定义任何 animation / 初始隐藏；这里只把重试按钮的轻过渡在 reduced 下归零。 */
+@media (prefers-reduced-motion: reduce) {
+  #lgBoardOverview.lg-board-overview,
+  #lgBoardOverview.lg-board-overview *,
+  #lgBoardOverview.lg-board-overview *::before,
+  #lgBoardOverview.lg-board-overview *::after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+  #lgBoardOverview.lg-board-overview .lg-ov-retry:active,
+  #lgBoardOverview.lg-board-overview .lg-es-act:active { transform: none; }
+}
+
+@media (forced-colors: active) {
+  #lgBoardOverview.lg-board-overview { border: 1px solid CanvasText; }
+  #lgBoardOverview.lg-board-overview .lg-ov-badge { border: 1px solid CanvasText; }
+  #lgBoardOverview.lg-board-overview .lg-ov-empty,
+  #lgBoardOverview.lg-board-overview .lg-ov-state,
+  #lgBoardOverview.lg-board-overview .lg-ov-error,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel,
+  #lgBoardOverview.lg-board-overview .lg-skel-wrap,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-card { border: 1px solid CanvasText; }
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-title,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-line,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-chart,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-block,
+  #lgBoardOverview.lg-board-overview .lg-ov-skel-row,
+  #lgBoardOverview.lg-board-overview .lg-ov-empty-icon {
+    forced-color-adjust: none;
+    background: GrayText;
+    opacity: .45;
+  }
+  #lgBoardOverview.lg-board-overview .lg-ov-retry,
+  #lgBoardOverview.lg-board-overview .lg-es-act { border: 1px solid ButtonText; }
+  #lgBoardOverview.lg-board-overview .lg-ov-retry:focus-visible,
+  #lgBoardOverview.lg-board-overview .lg-es-act:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: 2px;
+  }
+}
